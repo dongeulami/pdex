@@ -16,7 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
-      release: ${{ steps.v.outputs.release }}
+      matrix: ${{ steps.v.outputs.matrix }}
+      build: ${{ steps.v.outputs.build }}
     steps:
       - uses: actions/checkout@v4
       - id: v
@@ -25,23 +26,26 @@ jobs:
         run: |
           VERSION=$(node -p "require('./package.json').version")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          if gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "release=false" >> "$GITHUB_OUTPUT"; echo "v$VERSION already released - nothing to build"
+          # build only the installers this version's release is still missing
+          ASSETS=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$VERSION" --jq '.assets[].name' 2>/dev/null || true)
+          INC=()
+          echo "$ASSETS" | grep -q '\.dmg$' || INC+=('{"os":"macos-latest","args":"--mac dmg --arm64"}')
+          echo "$ASSETS" | grep -q 'Setup\.exe$' || INC+=('{"os":"windows-latest","args":"--win nsis portable --x64"}')
+          if [ ${#INC[@]} -eq 0 ]; then
+            echo "build=false" >> "$GITHUB_OUTPUT"; echo "v$VERSION is complete - nothing to build"
           else
-            echo "release=true" >> "$GITHUB_OUTPUT"; echo "building v$VERSION"
+            JOINED=$(IFS=,; echo "${INC[*]}")
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "matrix={\"include\":[$JOINED]}" >> "$GITHUB_OUTPUT"
+            echo "building v$VERSION: $JOINED"
           fi
 
   build:
     needs: check
-    if: needs.check.outputs.release == 'true'
+    if: needs.check.outputs.build == 'true'
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: macos-15-intel   # arm64 runners are often short of capacity; Intel cross-builds the arm64 dmg
-            args: --mac dmg --arm64
-          - os: windows-latest
-            args: --win nsis portable --x64
+      matrix: ${{ fromJSON(needs.check.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -70,8 +74,11 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # publishes whatever was built; a platform that failed (e.g. no macOS runner available)
+  # is filled in by the next run (push, or "Re-run failed jobs")
   release:
     needs: [check, build]
+    if: always() && needs.check.outputs.build == 'true' && contains(needs.*.result, 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
