@@ -1,6 +1,6 @@
 {
   "name": "pdex",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "pdex — 가볍고 아름다운 크로스플랫폼 PDF 편집기",
   "main": "main.js",
   "scripts": {
