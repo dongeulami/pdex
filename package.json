@@ -1,0 +1,140 @@
+{
+  "name": "pdex",
+  "version": "1.5.0",
+  "description": "pdex — 가볍고 아름다운 크로스플랫폼 PDF 편집기",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win",
+    "dist": "electron-builder"
+  },
+  "keywords": [],
+  "author": "dongeulami",
+  "license": "ISC",
+  "dependencies": {
+    "@pdf-lib/fontkit": "^1.1.1",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@tesseract.js-data/kor": "^1.0.0",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.5.438",
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.66.1",
+    "resedit": "^3.1.1"
+  },
+  "productName": "pdex",
+  "build": {
+    "appId": "com.dongeulami.pdex",
+    "productName": "pdex",
+    "copyright": "© 2026",
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "asar": true,
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "package.json",
+      "!test${/*}",
+      "!**/*.map",
+      "!node_modules/pdfjs-dist/{legacy,web,types,image_decoders}${/*}",
+      "!node_modules/pdfjs-dist/build/{pdf.mjs,pdf.worker.mjs,pdf.sandbox.mjs,pdf.sandbox.min.mjs,pdf.renderer.mjs,pdf.renderer.min.mjs}",
+      "!node_modules/pdf-lib/{es,cjs,src,ts3.4}${/*}",
+      "!node_modules/@pdf-lib/fontkit/{es,src,types}${/*}",
+      "!node_modules/@napi-rs${/*}",
+      "!node_modules/@tesseract.js-data${/*}",
+      "!node_modules/tesseract.js/{src,docs,scripts,benchmarks,tests}${/*}",
+      "!node_modules/tesseract.js/dist/{tesseract.min.js,tesseract.esm.min.js.map,tesseract.min.js.map,worker.min.js.map}",
+      "!node_modules/tesseract.js-core/!(tesseract-core-simd-lstm.wasm.js|package.json|LICENSE)",
+      "!node_modules/{zlibjs,node-fetch,tr46,whatwg-url,webidl-conversions,bmp-js,idb-keyval,is-url,regenerator-runtime,opencollective-postinstall,wasm-feature-detect,pako,tslib}${/*}",
+      "!node_modules/@pdf-lib/{standard-fonts,upng}${/*}",
+      "!node_modules/pdf-lib/dist/!(pdf-lib.esm.js)",
+      "!node_modules/@pdf-lib/fontkit/dist/!(fontkit.umd.min.js)"
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "darkModeSupport": true,
+      "identity": "-",
+      "hardenedRuntime": false,
+      "fileAssociations": [
+        {
+          "ext": "pdf",
+          "name": "PDF Document",
+          "role": "Editor",
+          "rank": "Alternate",
+          "icon": "build/pdf.icns",
+          "mimeType": "application/pdf"
+        }
+      ]
+    },
+    "dmg": {
+      "title": "pdex",
+      "artifactName": "pdex-${version}-mac-arm64.dmg"
+    },
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "fileAssociations": [
+        {
+          "ext": "pdf",
+          "name": "pdex.pdf",
+          "description": "PDF 문서",
+          "icon": "build/pdf.ico",
+          "mimeType": "application/pdf"
+        }
+      ],
+      "extraResources": [
+        {
+          "from": "native/thumb/bin/pdexthumb.dll",
+          "to": "pdexthumb.dll"
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "pdex",
+      "artifactName": "pdex-${version}-Setup.exe",
+      "include": "build/installer.nsh"
+    },
+    "portable": {
+      "artifactName": "pdex-${version}-portable.exe"
+    },
+    "electronLanguages": [
+      "ko",
+      "en-US"
+    ],
+    "publish": null
+  },
+  "private": true
+}

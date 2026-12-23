@@ -1,0 +1,8 @@
+node_modules/
+dist/
+test/out/
+test/fixtures/big.pdf
+*.log
+.DS_Store
+native/thumb/bin/
+__pycache__/
