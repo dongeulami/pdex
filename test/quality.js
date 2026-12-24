@@ -3,7 +3,7 @@ const { _electron: electron } = require('playwright-core');
 const path = require('path'); const fs = require('fs');
 (async () => {
   const dsf = process.argv[2] || '1.25', zoom = parseFloat(process.argv[3] || '0.6'), label = process.argv[4] || 'run';
-  const app = await electron.launch({ args: ['--no-sandbox', `--force-device-scale-factor=${dsf}`, path.join(__dirname, '..'), path.join(__dirname, 'fixtures', 'english.pdf')] });
+  const app = await electron.launch({ args: ['--no-sandbox', ...(process.env.QARGS ? process.env.QARGS.split(' ') : []), `--force-device-scale-factor=${dsf}`, path.join(__dirname, '..'), path.join(__dirname, 'fixtures', process.env.QPDF || 'english.pdf')] });
   const page = await app.firstWindow();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1100, 760));
   await page.waitForSelector('.page.rendered', { timeout: 20000 });
@@ -24,7 +24,7 @@ const path = require('path'); const fs = require('fs');
     const W = Math.round(r.width * devicePixelRatio), H = Math.round(r.height * devicePixelRatio);
     const vp = pg.getViewport({ scale: W / pg.getViewport({ scale: 1 }).width });
     const c = document.createElement('canvas'); c.width = W; c.height = H;
-    await pg.render({ canvas: c, canvasContext: c.getContext('2d', { alpha: false }), viewport: vp }).promise;
+    await pg.render({ canvas: c, canvasContext: c.getContext('2d', { alpha: false, willReadFrequently: true }), viewport: vp }).promise;
     return c.toDataURL('image/png');
   });
   fs.writeFileSync(`out/q_${label}_ideal.png`, Buffer.from(ideal.split(',')[1], 'base64'));
