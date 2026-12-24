@@ -12,7 +12,16 @@ const PDFJS_OPTS = {
   iccUrl: new URL('../node_modules/pdfjs-dist/iccs/', import.meta.url).href,
   isEvalSupported: false,
   enableXfa: false,
+  // Draw embedded fonts as vector outlines instead of handing them to the OS font rasterizer.
+  // On Windows, canvas text goes through DirectWrite with hinting and LCD (ClearType) antialiasing:
+  // glyphs snap to the pixel grid (uneven, "wavy" spacing) and get colour fringes with few
+  // coverage levels (jagged). Outlines are rasterized identically on every OS.
+  disableFontFace: true,
 };
+// Page canvases: software rasterization (like pdf.js' own viewer, enableHWA = false). GPU canvases
+// antialias paths with MSAA, which leaves stair-stepped glyph edges. Not opaque, so the browser
+// never switches canvas text (fonts that aren't embedded) to LCD antialiasing.
+const PAGE_CTX = { alpha: true, willReadFrequently: true };
 
 const api = window.studio || {};
 const $ = (s, r = document) => r.querySelector(s);
@@ -583,7 +592,7 @@ async function renderView(v) {
   v.task?.cancel?.();
   const task = pg.render({
     canvas,
-    canvasContext: canvas.getContext('2d', { alpha: false }),
+    canvasContext: canvas.getContext('2d', PAGE_CTX),
     viewport: vp,
     transform: [W / vp.width, 0, 0, H / vp.height, 0, 0],
     annotationMode: pdfjsLib.AnnotationMode.ENABLE_FORMS,
@@ -1063,7 +1072,7 @@ async function renderThumb(t) {
     const c = document.createElement('canvas');
     c.width = W; c.height = H;
     try {
-      await pg.render({ canvas: c, canvasContext: c.getContext('2d'), viewport: vp, transform: [W / vp.width, 0, 0, H / vp.height, 0, 0] }).promise;
+      await pg.render({ canvas: c, canvasContext: c.getContext('2d', PAGE_CTX), viewport: vp, transform: [W / vp.width, 0, 0, H / vp.height, 0, 0] }).promise;
     } catch { t.dataset.key = ''; return; }
     $('canvas', fr)?.remove();
     fr.insertBefore(c, fr.firstChild);
@@ -1311,7 +1320,7 @@ async function printDoc() {
     const pg = await pdfPage(p);
     const vp = makeVp(pg, p, 2);
     const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
-    const g = c.getContext('2d');
+    const g = c.getContext('2d', PAGE_CTX);
     await pg.render({ canvas: c, canvasContext: g, viewport: vp, annotationMode: pdfjsLib.AnnotationMode.ENABLE_FORMS }).promise;
     const layers = annotLayers(p.annots, vp, false);
     const mk = (inner) => `<svg xmlns="${SVGNS}" width="${vp.width}" height="${vp.height}" viewBox="0 0 ${vp.width} ${vp.height}">${inner}</svg>`;
@@ -2224,7 +2233,7 @@ async function runOcr(scope = 'all') {
       const vp = makeVp(pg, p, k);
       const c = document.createElement('canvas');
       c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
-      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      const g = c.getContext('2d', PAGE_CTX); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
       await pg.render({ canvas: c, canvasContext: g, viewport: vp, annotationMode: pdfjsLib.AnnotationMode.ENABLE_FORMS }).promise;
       if (job.cancelled) break;
       const lines = await recognizeCanvas(c, (f) => setProg(f));
