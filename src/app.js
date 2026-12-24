@@ -34,6 +34,29 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 // ------------------------------------------------------------------ palettes & styles
 const HL_COLORS = ['#ffe14d', '#7be36e', '#6cc8ff', '#ff8ad0', '#ffb347', '#c59bff'];
 const PEN_COLORS = ['#1c1c1e', '#ff3b30', '#0a84ff', '#30b94d', '#ff9500', '#af52de', '#ffcc00'];
+// user-editable default colour lists, one per tool group
+const PALETTE_DEFAULTS = {
+  pen: PEN_COLORS, shape: PEN_COLORS, text: PEN_COLORS, markup: HL_COLORS,
+  note: ['#ffcc00', '#ff9500', '#ff3b30', '#30b94d', '#0a84ff', '#af52de', '#1c1c1e'],
+};
+const PALETTE_NAMES = { pen: '펜', shape: '도형', text: '텍스트', note: '메모', markup: '형광펜·밑줄' };
+const PALETTE_MAX = 12;
+function loadPalettes() {
+  const d = structuredClone(PALETTE_DEFAULTS);
+  try {
+    const saved = JSON.parse(localStorage.getItem('pdex.palettes') || '{}');
+    for (const k of Object.keys(d)) if (Array.isArray(saved[k]) && saved[k].length) d[k] = saved[k].filter((c) => /^#[0-9a-f]{6}$/i.test(c)).map((c) => c.toLowerCase());
+  } catch { /* defaults */ }
+  return d;
+}
+function savePalettes() { try { localStorage.setItem('pdex.palettes', JSON.stringify(S.palettes)); } catch {} }
+function paletteGroup(kind) {
+  if (kind === 'ink') return 'pen';
+  if (['square', 'circle', 'line', 'arrow'].includes(kind)) return 'shape';
+  if (kind === 'freetext') return 'text';
+  if (kind === 'note') return 'note';
+  return 'markup';
+}
 const hex2rgb = (h) => { h = h.replace('#', ''); return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255); };
 const rgb2hex = (c) => '#' + c.map((v) => Math.round(clamp(v, 0, 1) * 255).toString(16).padStart(2, '0')).join('');
 const css = (c) => rgb2hex(c);
@@ -64,6 +87,7 @@ const S = {
   scale: 1, fit: 'width',
   tool: 'select', markupKind: 'highlight', shapeKind: 'square',
   style: loadStyle(),
+  palettes: null,     // set right after (needs PALETTE_DEFAULTS)
   sel: null,          // {pageId, annId}
   pageSel: new Set(), current: 0, anchorSel: null,
   history: [], future: [], dirty: false,
@@ -74,10 +98,11 @@ const S = {
   search: { q: '', hits: [], idx: -1, token: 0 },
 };
 function loadView() {
-  const d = { mode: 'single', cover: true, rtl: false, scrollSingle: 'continuous', scrollDouble: 'paged' };
+  const d = { mode: 'single', cover: true, rtl: false, scrollSingle: 'continuous', scrollDouble: 'paged', flip: true, join: false };
   try { return { ...d, ...JSON.parse(localStorage.getItem('pdfstudio.view') || '{}') }; } catch { return d; }
 }
 S.view = loadView();
+S.palettes = loadPalettes();
 function saveView() { try { localStorage.setItem('pdfstudio.view', JSON.stringify(S.view)); } catch {} }
 // one row (page or spread) at a time instead of a continuous scroll
 function isPaged() { return (S.view.mode === 'double' ? S.view.scrollDouble : S.view.scrollSingle) === 'paged'; }
@@ -277,7 +302,7 @@ async function openDocument(bytes, name, filePath, { keepView = false } = {}) {
   loadDocInfo();
   document.body.classList.remove('no-doc');
   $('#empty').classList.add('hidden');
-  S.pageSel = new Set([S.pages[0]?.id]);
+  S.pageSel = new Set([S.pages[keepView ? Math.min(S.current, S.pages.length - 1) : 0]?.id]);
   if (keepView) { S.scale = keepScale; S.fit = keepFit; } else S.fit = S.view.mode === 'double' || isPaged() ? 'page' : 'width';
   layoutAll();
   rebuildThumbs();
@@ -436,6 +461,7 @@ async function layoutAll({ keepAnchor = false } = {}) {
   });
   while (container.children.length > rows.length) container.lastChild.remove();
   document.body.classList.toggle('view-double', S.view.mode === 'double');
+  applyJoin();
   applyPaged();
   $('#zoom-label').textContent = `${Math.round(S.scale * 100)}%`;
   if (anchor) restoreAnchor(anchor);
@@ -449,6 +475,8 @@ function setView(patch) {
   else if (S.view.mode === 'single' && S.fit === 'page') S.fit = 'width';
   layoutAll().then(() => goToPage(anchorPage, { animate: false, instant: true }));
 }
+function applyJoin() { document.body.classList.toggle('view-join', S.view.mode === 'double' && !!S.view.join); }
+function computeFitIfNeeded() { if (S.fit) layoutAll({ keepAnchor: true }); }
 function setScrollMode(mode) {
   setView(S.view.mode === 'double' ? { scrollDouble: mode } : { scrollSingle: mode });
 }
@@ -481,7 +509,7 @@ function goToPage(i, { animate = true, instant = false } = {}) {
   };
   if (animate && Math.abs(to - from) === 1 && rowsEl[from] && rowsEl[to]) {
     const forward = to > from;
-    if (S.view.mode === 'double') flipRows(rowsEl[from], rowsEl[to], forward !== S.view.rtl, swap);
+    if (S.view.mode === 'double') { if (S.view.flip) flipRows(rowsEl[from], rowsEl[to], forward !== S.view.rtl, swap); else swap(); }
     else slideRows(rowsEl[to], forward ? 1 : -1, 'y', swap);
   } else swap();
   showHud();
@@ -671,6 +699,12 @@ function setCurrent(i) {
     S.current = i;
     $$('.thumb.current').forEach((t) => t.classList.remove('current'));
     const t = $(`.thumb[data-page-id="${S.pages[i]?.id}"]`);
+    // the lime selection follows the page being read, unless several pages were picked on purpose
+    if (S.pageSel.size <= 1 && S.pages[i]) {
+      S.pageSel = new Set([S.pages[i].id]); S.anchorSel = i;
+      $$('.thumb.selected').forEach((x) => x.classList.remove('selected'));
+      t?.classList.add('selected');
+    }
     if (t) {
       t.classList.add('current');
       const list = $('#thumbs');
@@ -1022,7 +1056,62 @@ const thumbIO = new IntersectionObserver((entries) => {
   for (const e of entries) if (e.isIntersecting) renderThumb(e.target);
 }, { root: $('#thumbs'), rootMargin: '200px 0px' });
 
-const THUMB_W = 128;
+// ---- sidebar: width (drag the right edge) and thumbnail size (footer buttons)
+const THUMB_SIZES = [64, 88, 128, 176, 240];
+const SIDE = (() => {
+  const d = { w: 212, thumb: 128 };
+  try { return { ...d, ...JSON.parse(localStorage.getItem('pdex.sidebar') || '{}') }; } catch { return d; }
+})();
+function saveSide() { try { localStorage.setItem('pdex.sidebar', JSON.stringify(SIDE)); } catch {} }
+// leave room for the toolbar (≈880px) next to the sidebar
+const sideMaxW = () => Math.max(170, Math.min(560, window.innerWidth - 880));
+function thumbW() { return Math.max(48, Math.min(SIDE.thumb, SIDE.w - 40)); }
+function applySidebarWidth(w) {
+  SIDE.w = Math.round(clamp(w, 150, sideMaxW()));
+  document.documentElement.style.setProperty('--sidebar-w', `${SIDE.w}px`);
+  document.documentElement.style.setProperty('--thumb-w', `${thumbW()}px`);
+  const i = THUMB_SIZES.indexOf(SIDE.thumb);
+  $('#thumb-smaller').disabled = i <= 0;
+  $('#thumb-larger').disabled = i >= THUMB_SIZES.length - 1 || SIDE.thumb >= SIDE.w - 40;
+}
+function setThumbSize(dir) {
+  const i = clamp(THUMB_SIZES.indexOf(SIDE.thumb) + dir, 0, THUMB_SIZES.length - 1);
+  SIDE.thumb = THUMB_SIZES[i]; saveSide();
+  applySidebarWidth(SIDE.w);
+  resizeAllThumbs();
+  setTimeout(() => $('.thumb.current')?.scrollIntoView({ block: 'nearest' }), 60);
+}
+function resizeAllThumbs() { for (const t of $$('.thumb')) { const p = pageById(t.dataset.pageId); if (p) sizeThumb(t, p); } }
+applySidebarWidth(SIDE.w);
+{
+  const grip = $('#side-resize');
+  let start = null, lastTw = thumbW();
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button > 0) return;
+    e.preventDefault();
+    try { grip.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    start = { x: e.clientX, w: SIDE.w };
+    document.body.classList.add('side-resizing');
+  });
+  grip.addEventListener('pointermove', (e) => {
+    if (!start) return;
+    applySidebarWidth(start.w + e.clientX - start.x);
+    if (thumbW() !== lastTw) { lastTw = thumbW(); resizeAllThumbs(); }
+  });
+  const end = () => {
+    if (!start) return;
+    start = null; saveSide();
+    document.body.classList.remove('side-resizing');
+    if (S.pages.length && S.fit) layoutAll({ keepAnchor: true });
+  };
+  grip.addEventListener('pointerup', end);
+  grip.addEventListener('pointercancel', end);
+  grip.addEventListener('dblclick', () => { applySidebarWidth(212); saveSide(); resizeAllThumbs(); if (S.pages.length && S.fit) layoutAll({ keepAnchor: true }); });
+  $('#thumb-smaller').addEventListener('click', () => setThumbSize(-1));
+  $('#thumb-larger').addEventListener('click', () => setThumbSize(1));
+  $('#side-hide').addEventListener('click', () => runCommand('toggle-sidebar'));
+  window.addEventListener('resize', () => { if (SIDE.w > sideMaxW()) { applySidebarWidth(SIDE.w); resizeAllThumbs(); } });
+}
 function rebuildThumbs() {
   const box = $('#thumbs');
   const existing = new Map($$('.thumb', box).map((t) => [t.dataset.pageId, t]));
@@ -1051,19 +1140,20 @@ function rebuildThumbs() {
 async function sizeThumb(t, p) {
   const pg = await pdfPage(p);
   const vp = makeVp(pg, p, 1);
-  const k = THUMB_W / Math.max(vp.width, vp.height * 0.78);
+  const k = thumbW() / Math.max(vp.width, vp.height * 0.78);
   const sz = snapSize(Math.round(vp.width * k), Math.round(vp.height * k));
   const fr = $('.tframe', t);
   fr.style.width = `${sz.cssW}px`; fr.style.height = `${sz.cssH}px`;
-  if (t.dataset.key && t.dataset.key !== `${p.rotation}|${pageKey(p)}`) renderThumb(t);
+  // stale render (rotated or resized): redraw now if visible, otherwise when it scrolls into view
+  if (t.dataset.key && t.dataset.key !== `${p.rotation}|${pageKey(p)}|${thumbW()}`) { thumbIO.unobserve(t); thumbIO.observe(t); }
   else drawThumbAnnots(t, p, pg.getViewport({ scale: k, rotation: p.rotation }));
 }
 async function renderThumb(t) {
   const p = pageById(t.dataset.pageId); if (!p) return;
-  const key = `${p.rotation}|${pageKey(p)}`;
+  const key = `${p.rotation}|${pageKey(p)}|${thumbW()}`;
   const pg = await pdfPage(p);
   const base = makeVp(pg, p, 1);
-  const k = THUMB_W / Math.max(base.width, base.height * 0.78);
+  const k = thumbW() / Math.max(base.width, base.height * 0.78);
   const vp = pg.getViewport({ scale: k, rotation: p.rotation });
   if (t.dataset.key !== key) {
     t.dataset.key = key;
@@ -1199,9 +1289,24 @@ function selectedPageIds() {
   const ids = S.pages.filter((p) => S.pageSel.has(p.id)).map((p) => p.id);
   return ids.length ? ids : [S.pages[S.current]?.id].filter(Boolean);
 }
-function rotatePages(delta) {
+// toolbar / shortcut: ask whether to turn the current page (or the selection) or every page
+function askRotate(delta) {
   if (!S.pages.length) return;
-  const ids = new Set(selectedPageIds());
+  if (S.pages.length === 1) { rotatePages(delta); return; }
+  const dir = delta < 0 ? '왼쪽' : '오른쪽';
+  const multi = S.pageSel.size > 1;
+  const anchor = $('[data-cmd="rotate-left"]') || { x: window.innerWidth / 2, y: 80 };
+  const m = showMenu(anchor, [
+    { html: `<div class="menu-title">${dir}으로 돌리기</div>` },
+    multi
+      ? { label: `선택한 ${S.pageSel.size}개 페이지`, icon: delta < 0 ? 'i-rot-l' : 'i-rot-r', run: () => rotatePages(delta) }
+      : { label: `현재 페이지만 (${S.current + 1}쪽)`, icon: delta < 0 ? 'i-rot-l' : 'i-rot-r', run: () => rotatePages(delta, [S.pages[S.current].id]) },
+    { label: `모든 페이지 (${S.pages.length}쪽)`, icon: 'i-rot-all', run: () => rotatePages(delta, S.pages.map((p) => p.id)) },
+  ]);
+}
+function rotatePages(delta, only) {
+  if (!S.pages.length) return;
+  const ids = new Set(only || selectedPageIds());
   commit(() => { for (const p of S.pages) if (ids.has(p.id)) p.rotation = (((p.rotation + delta) % 360) + 360) % 360; }, { layout: true });
 }
 function deletePages() {
@@ -1773,9 +1878,43 @@ function deleteSelected() {
   updateInspector();
 }
 
-function swatchesHtml(colors, current) {
+function swatchesHtml(colors, current, group) {
   return colors.map((c) => `<button class="swatch ${current?.toLowerCase() === c ? 'on' : ''}" data-color="${c}" style="background:${c}" title="${c}"></button>`).join('')
-    + `<label class="swatch custom ${colors.includes(current?.toLowerCase()) ? '' : 'on'}" title="다른 색상"><input type="color" value="${current || '#000000'}" data-color-input></label>`;
+    + `<label class="swatch custom ${colors.includes(current?.toLowerCase()) ? '' : 'on'}" title="다른 색상"><input type="color" value="${current || '#000000'}" data-color-input></label>`
+    + `<button class="tbtn sm pal-edit" data-act="palette:${group}" title="기본 색상 편집"><svg><use href="#i-palette"/></svg></button>`;
+}
+// popover to edit a tool group's default colours
+function showPaletteEditor(anchor, group) {
+  const m = showMenu(anchor, [{ html: '<div class="pal-box"></div>' }]);
+  if (!m) return;
+  m.classList.add('palette-editor');
+  const box = $('.pal-box', m);
+  const changed = () => { savePalettes(); updateInspector(); };
+  const render = () => {
+    const list = S.palettes[group];
+    box.innerHTML = `<div class="pal-title">${PALETTE_NAMES[group]} 기본 색상</div>
+      <div class="pal-grid">${list.map((c, i) => `<div class="pal-item"><label class="pal-sw" style="background:${c}" title="눌러서 색 바꾸기"><input type="color" value="${c}" data-i="${i}"></label>${list.length > 1 ? `<button class="pal-del" data-del="${i}" title="삭제">×</button>` : ''}</div>`).join('')}
+      ${list.length < PALETTE_MAX ? '<button class="pal-add" title="색 추가">+</button>' : ''}</div>
+      <p class="pal-hint">색을 눌러 바꾸고, ×로 지웁니다.</p>
+      <div class="pal-foot"><button class="pal-reset">기본값으로 되돌리기</button></div>`;
+  };
+  render();
+  box.addEventListener('input', (e) => {
+    const i = e.target.dataset.i; if (i == null) return;
+    S.palettes[group][+i] = e.target.value.toLowerCase();
+    e.target.parentElement.style.background = e.target.value;
+    changed();
+  });
+  box.addEventListener('click', (e) => {
+    const del = e.target.closest('[data-del]');
+    if (del) { S.palettes[group].splice(+del.dataset.del, 1); changed(); render(); return; }
+    if (e.target.closest('.pal-add')) {
+      S.palettes[group].push('#888888'); changed(); render();
+      const inputs = box.querySelectorAll('input[type=color]'); inputs[inputs.length - 1]?.click();
+      return;
+    }
+    if (e.target.closest('.pal-reset')) { S.palettes[group] = [...PALETTE_DEFAULTS[group]]; changed(); render(); }
+  });
 }
 function updateInspector() {
   const box = $('#inspector');
@@ -1791,8 +1930,8 @@ function updateInspector() {
     kind = S.tool; st = S.style[kind];
   } else { box.classList.add('hidden'); return; }
   const isMarkup = ['highlight', 'underline', 'strikeout'].includes(kind);
-  const palette = kind === 'highlight' ? HL_COLORS : PEN_COLORS;
-  let html = swatchesHtml(palette, st.color);
+  const group = paletteGroup(kind);
+  let html = swatchesHtml(S.palettes[group], st.color, group);
   if (['ink', 'square', 'circle', 'line', 'arrow'].includes(kind) || (target && target.type === 'ink')) {
     html += `<span class="sep"></span><span class="insp-label">두께</span><input class="insp-range" type="range" min="0.5" max="16" step="0.5" value="${st.width}" data-prop="width"><span class="insp-val">${st.width}pt</span>`;
   }
@@ -1847,6 +1986,7 @@ $('#inspector').addEventListener('click', (e) => {
   const act = e.target.closest('[data-act]')?.dataset.act;
   if (!act) return;
   const p = S.sel && pageById(S.sel.pageId); const a = p && annById(p, S.sel.annId);
+  if (act.startsWith('palette:')) { showPaletteEditor(e.target.closest('[data-act]'), act.split(':')[1]); return; }
   if (act === 'delete') deleteSelected();
   else if (act === 'fill') {
     const cur = a ? a.fill : S.style[S.tool].fill;
@@ -2480,13 +2620,36 @@ function showMenu(anchor, items) {
   m.className = 'menu glass';
   let hint = null;
   const hideHint = () => { hint?.remove(); hint = null; };
+  const val = (v) => (typeof v === 'function' ? v() : v);
+  const bound = [];   // [button, item] pairs whose state is re-read by refresh()
+  const subs = [];    // [element, item] collapsible groups
+  const refresh = () => {
+    for (const [b, it] of bound) b.classList.toggle(it.toggle ? 'on' : 'checked', !!val(it.checked));
+    for (const [el, it] of subs) el.classList.toggle('open', !!val(it.when));
+  };
+  const addButton = (it, parent) => {
+    const b = document.createElement('button');
+    b.innerHTML = `${it.icon ? `<svg><use href="#${it.icon}"/></svg>` : ''}<span>${esc(it.label)}</span>${it.kbd ? `<span class="kbd">${it.kbd}</span>` : ''}${it.toggle ? '<span class="switch"></span>' : ''}`;
+    if (it.toggle) b.classList.add('toggle');
+    bound.push([b, it]);
+    b.addEventListener('click', () => {
+      hideHint();
+      if (it.keepOpen) { it.run(); refresh(); } else { close(); it.run(); }
+    });
+    parent.appendChild(b);
+    return b;
+  };
   for (const it of items) {
     if (it === '-') { m.appendChild(document.createElement('hr')); continue; }
     if (it.html) { const d = document.createElement('div'); d.innerHTML = it.html; m.append(...d.childNodes); continue; }
-    const b = document.createElement('button');
-    b.innerHTML = `${it.icon ? `<svg><use href="#${it.icon}"/></svg>` : ''}<span>${esc(it.label)}</span>${it.kbd ? `<span class="kbd">${it.kbd}</span>` : ''}`;
-    if (it.checked) b.classList.add('checked');
-    b.addEventListener('click', () => { hideHint(); close(); it.run(); });
+    if (it.sub) {
+      const wrap = document.createElement('div'); wrap.className = 'menu-sub';
+      const inner = document.createElement('div'); inner.className = 'menu-sub-in';
+      it.sub.forEach((x) => addButton(x, inner));
+      wrap.appendChild(inner); m.appendChild(wrap); subs.push([wrap, it]);
+      continue;
+    }
+    const b = addButton(it, m);
     if (it.hint) {
       b.addEventListener('mouseenter', () => {
         hideHint();
@@ -2498,8 +2661,10 @@ function showMenu(anchor, items) {
       });
       b.addEventListener('mouseleave', hideHint);
     }
-    m.appendChild(b);
   }
+  // groups already open when the menu appears don't animate in
+  for (const [el, it] of subs) if (val(it.when)) { el.classList.add('open', 'instant'); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('instant'))); }
+  refresh();
   function close() { hideHint(); m.remove(); document.removeEventListener('pointerdown', outside, true); }
   m._close = close;
   $('#popover-root').appendChild(m);
@@ -2554,12 +2719,16 @@ $('#btn-view').addEventListener('click', (e) => {
   const v = S.view;
   const paged = isPaged();
   showMenu(e.currentTarget, [
-    { label: '한 쪽 보기', icon: 'i-page1', checked: v.mode === 'single', run: () => runCommand('view-single') },
-    { label: '두 쪽 보기', icon: 'i-book', checked: v.mode === 'double' && !v.cover, run: () => runCommand('view-double') },
-    { label: '두 쪽 보기 (표지 따로)', icon: 'i-book-cover', checked: v.mode === 'double' && v.cover, run: () => runCommand('view-cover') },
+    { label: '한 쪽 보기', icon: 'i-page1', checked: () => v.mode === 'single', keepOpen: true, run: () => runCommand('view-single') },
+    { label: '두 쪽 보기', icon: 'i-book', checked: () => v.mode === 'double' && !v.cover, keepOpen: true, run: () => runCommand('view-double') },
+    { label: '두 쪽 보기 (표지 따로)', icon: 'i-book-cover', checked: () => v.mode === 'double' && v.cover, keepOpen: true, run: () => runCommand('view-cover') },
+    { sub: [
+      { label: '페이지 전환 애니메이션', icon: 'i-flip', toggle: true, keepOpen: true, checked: () => v.flip, run: () => runCommand('view-flip') },
+      { label: '페이지 붙여보기', icon: 'i-join', toggle: true, keepOpen: true, checked: () => v.join, run: () => runCommand('view-join') },
+    ], when: () => v.mode === 'double' },
     '-',
-    { label: '연속 스크롤', icon: 'i-scroll', checked: !paged, run: () => runCommand('scroll-continuous') },
-    { label: '페이지 분할', icon: 'i-paged', checked: paged, run: () => runCommand('scroll-paged') },
+    { label: '연속 스크롤', icon: 'i-scroll', checked: () => !isPaged(), run: () => runCommand('scroll-continuous') },
+    { label: '페이지 분할', icon: 'i-paged', checked: () => isPaged(), run: () => runCommand('scroll-paged') },
     '-',
     { label: '오른쪽에서 왼쪽으로 넘기기 (만화)', icon: 'i-rtl', checked: v.rtl, run: () => runCommand('view-rtl') },
     '-',
@@ -2628,8 +2797,8 @@ const COMMANDS = {
   'zoom-out': () => zoomStep(-1),
   'zoom-actual': () => setScale(1),
   'zoom-fit': () => setScale(0, { fit: 'width' }),
-  'rotate-left': () => rotatePages(-90),
-  'rotate-right': () => rotatePages(90),
+  'rotate-left': () => askRotate(-90),
+  'rotate-right': () => askRotate(90),
   'insert-pdf': insertPdf,
   'insert-blank': insertBlank,
   'delete-pages': () => deletePages(),
@@ -2638,6 +2807,8 @@ const COMMANDS = {
   'view-single': () => setView({ mode: 'single' }),
   'view-double': () => setView({ mode: 'double', cover: false }),
   'view-cover': () => setView({ mode: 'double', cover: true }),
+  'view-flip': () => { S.view.flip = !S.view.flip; saveView(); },
+  'view-join': () => { S.view.join = !S.view.join; saveView(); applyJoin(); computeFitIfNeeded(); },
   'view-rtl': () => setView({ rtl: !S.view.rtl }),
   'scroll-continuous': () => setScrollMode('continuous'),
   'scroll-paged': () => setScrollMode('paged'),
