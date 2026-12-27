@@ -1,0 +1,26 @@
+const { _electron: electron } = require('playwright-core');
+const path = require('path'); const fs = require('fs');
+const OUT = path.join(__dirname, 'out');
+const shot = (page, name) => page.screenshot({ path: path.join(OUT, name + '.png') });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+(async () => {
+  const file = path.join(OUT, 'work.pdf');
+  fs.copyFileSync(path.join(__dirname, 'fixtures', process.argv[2] || 'annotated.pdf'), file);
+  const app = await electron.launch({ args: ['--no-sandbox', path.join(__dirname, '..'), file], env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: '1' } });
+  const page = await app.firstWindow();
+  const logs = [];
+  page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) logs.push(m.type() + ': ' + m.text()); });
+  page.on('pageerror', (e) => logs.push('pageerror: ' + e.message));
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.waitForSelector('.page.rendered', { timeout: 20000 });
+  await sleep(1200);
+  await shot(page, 'ui1_open');
+  fs.writeFileSync(path.join(OUT, 'logs.txt'), logs.join('\n'));
+  module.exports = { app, page };
+  global.app = app; global.page = page; global.logs = logs;
+  const script = process.argv[3];
+  if (script) await require(path.resolve(script))(app, page, { shot, sleep, OUT, logs });
+  fs.writeFileSync(path.join(OUT, 'logs.txt'), logs.join('\n'));
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((w) => { w.__forceClose = true; }));
+  await app.close();
+})().catch((e) => { console.error('FAILED', e); process.exit(1); });

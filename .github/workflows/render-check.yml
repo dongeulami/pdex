@@ -1,0 +1,23 @@
+# Compares page rendering on Windows (branches only).
+name: Render check
+on:
+  push:
+    branches-ignore: [main]
+    paths: ['src/**', 'test/wincheck.js', '.github/workflows/render-check.yml']
+jobs:
+  render:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - name: Render with this branch
+        run: node test/wincheck.js new
+      - name: Render with main
+        shell: bash
+        run: |
+          git show origin/main:src/app.js > src/app.js
+          node test/wincheck.js old

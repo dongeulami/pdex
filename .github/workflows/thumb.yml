@@ -1,0 +1,25 @@
+# Checks the Windows thumbnail handler on branches (main builds it as part of the release).
+name: Thumbnail handler
+on:
+  push:
+    branches-ignore: [main]
+    paths: ['native/**', '.github/workflows/thumb.yml']
+  workflow_dispatch:
+jobs:
+  thumb:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - run: ./native/thumb/build.ps1
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: thumbnails
+          path: |
+            native/thumb/bin/*.bmp
+            native/thumb/bin/pdexthumb.dll
+          retention-days: 7

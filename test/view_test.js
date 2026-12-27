@@ -1,0 +1,21 @@
+module.exports = async (app, page, { shot, sleep }) => {
+  const rows = () => page.evaluate(() => [...document.querySelectorAll('#pages > .spread')].map(r => [...r.children].map(el => window.__studio.S.pages.findIndex(p => p.id === el.dataset.pageId) + 1).join('+') + (r.classList.contains('rtl') ? '(rtl)' : '')).join(' | '));
+  await page.click('#btn-view'); await sleep(250);
+  await shot(page, 'v1_menu');
+  await page.click('.menu button:has-text("두 쪽 보기 (표지 따로)")'); await sleep(1500);
+  console.log('cover', await rows(), 'fit', await page.evaluate(() => window.__studio.S.fit));
+  await page.keyboard.press('ArrowRight'); await sleep(900);
+  await shot(page, 'v2_double');
+  console.log('cur after →', await page.evaluate(() => window.__studio.S.current + 1));
+  await page.evaluate(() => window.__studio.runCommand('view-rtl')); await sleep(1200);
+  console.log('rtl', await rows());
+  await page.keyboard.press('ArrowLeft'); await sleep(900);
+  console.log('cur after ← (rtl=forward)', await page.evaluate(() => window.__studio.S.current + 1));
+  await shot(page, 'v3_rtl');
+  await page.evaluate(() => window.__studio.runCommand('view-double')); await sleep(1200);
+  console.log('double', await rows());
+  await page.emulateMedia({ colorScheme: 'dark' }); await sleep(300);
+  await page.click('[data-tool="ink"]'); await sleep(200);
+  await shot(page, 'v4_dark');
+  await page.evaluate(() => { window.__studio.runCommand('view-single'); window.__studio.runCommand('view-rtl'); }); await sleep(1000);
+};

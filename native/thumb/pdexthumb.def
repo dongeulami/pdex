@@ -1,0 +1,5 @@
+LIBRARY pdexthumb
+EXPORTS
+  DllGetClassObject PRIVATE
+  DllCanUnloadNow PRIVATE
+  PdexRenderThumb

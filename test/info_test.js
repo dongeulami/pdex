@@ -1,0 +1,25 @@
+module.exports = async (app, page, { shot, sleep }) => {
+  const S = (f, a) => page.evaluate(f, a);
+  await page.waitForSelector('.page.rendered'); await sleep(600);
+  await page.click('#btn-info'); await sleep(400);
+  console.log('panel open', await S(() => !!document.querySelector('.menu.docinfo')));
+  console.log('values', await S(() => [...document.querySelectorAll('.docinfo .di-row')].map((r) => r.innerText.replace(/\n/g, ': ')).join(' | ')));
+  await shot(page, 'info1_panel');
+  await page.fill('.docinfo input[data-k="title"]', '테스트 제목 Hello');
+  await page.fill('.docinfo input[data-k="author"]', '원형');
+  await page.fill('.docinfo input[data-k="keywords"]', '지리, 사회');
+  await page.fill('.docinfo input[data-k="subject"]', '');
+  await shot(page, 'info2_edited');
+  console.log('dirty', await S(() => window.__studio.S.dirty), 'meta', JSON.stringify(await S(() => window.__studio.S.meta)));
+  await page.click('#btn-info'); await sleep(300);
+  console.log('closed by 2nd click', await S(() => !document.querySelector('.menu.docinfo')));
+  const bytes = await S(async () => Array.from(await window.__studio.buildBytes(window.__studio.S.pages)));
+  require('fs').writeFileSync(__dirname + '/out/info_saved.pdf', Buffer.from(bytes));
+  await S(async () => { await window.__studio.save(); });
+  await sleep(1500);
+  console.log('after save docInfo', JSON.stringify(await S(() => window.__studio.S.docInfo)));
+  await page.keyboard.press('Control+i'); await sleep(400);
+  console.log('ctrl+i open', await S(() => !!document.querySelector('.menu.docinfo')));
+  await page.keyboard.press('Escape'); await sleep(200);
+  console.log('esc closed', await S(() => !document.querySelector('.menu.docinfo')));
+};
